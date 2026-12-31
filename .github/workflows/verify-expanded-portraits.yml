@@ -35,6 +35,10 @@ jobs:
                       request = urllib.request.Request(url, headers={'User-Agent': 'PortraitArchive/1.1 (https://github.com/medence32-beep/amerikai-kepek)'})
                       with urllib.request.urlopen(request, timeout=20) as response:
                           return response.read(max_bytes + 1)
+                  except urllib.error.HTTPError as error:
+                      if error.code == 429 or attempt == 2:
+                          raise
+                      time.sleep(2 ** attempt)
                   except OSError:
                       if attempt == 2:
                           raise
@@ -43,7 +47,7 @@ jobs:
           def get_json(endpoint, **params):
               return json.loads(request_url(endpoint + '?' + urllib.parse.urlencode(params)))
 
-          import concurrent.futures
+          import urllib.error
           import unicodedata
           from collections import Counter
 
@@ -138,6 +142,8 @@ jobs:
                   data = request_url(direct)
               except OSError as error:
                   print(f'Skipped {row["name"]}: {error}')
+                  if isinstance(error, urllib.error.HTTPError) and error.code == 429:
+                      return 'rate-limited'
                   return None
               signature = bytes.fromhex('89504e470d0a1a0a' if extension == 'png' else 'ffd8ff')
               if not data.startswith(signature) or len(data) > 8_000_000:
@@ -146,8 +152,13 @@ jobs:
 
           added = 0
           used_paths = {row['file'] for row in portraits}
-          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-              for result in executor.map(download, verified):
+          if verified:
+              for item_to_download in verified[:30]:
+                  time.sleep(1.5)
+                  result = download(item_to_download)
+                  if result == 'rate-limited':
+                      print('Wikimedia rate limit reached; saving completed files')
+                      break
                   if result is None:
                       continue
                   item, data = result

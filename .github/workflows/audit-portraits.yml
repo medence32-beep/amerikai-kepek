@@ -31,7 +31,7 @@ jobs:
                   width, height = photo.size
                   exif = photo.getexif()
                   date = exif.get_ifd(ExifTags.IFD.Exif).get(36867, '')
-                  photo.verify()
+                  photo.load()
                   return width, height, str(date)
 
           with Path('portraits.csv').open(newline='', encoding='utf-8') as file:

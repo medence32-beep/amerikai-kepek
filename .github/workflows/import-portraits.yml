@@ -25,7 +25,6 @@ jobs:
           from pathlib import Path
           from zipfile import ZipFile
 
-          limit = 900
           base = 'https://unitedstates.github.io/congress-legislators/'
           groups = []
           for group in ('current', 'historical'):
@@ -57,8 +56,6 @@ jobs:
               images = {Path(path).name: path for path in archive.namelist()
                         if '/congress/450x550/' in path and path.endswith('.jpg')}
               for _, _, identifier, name in sorted(eligible):
-                  if len(records) >= limit:
-                      break
                   filename = identifier + '.jpg'
                   relative = (destination / filename).as_posix()
                   if relative in records or filename not in images:
@@ -73,6 +70,8 @@ jobs:
                       'license': 'Public domain', 'credit': 'unitedstates/images',
                   }
 
+          records['portraits/M001226.jpg']['name'] = 'Rob Menendez'
+          records['portraits/M000639.jpg']['name'] = 'Bob Menendez'
           for relative in records:
               if not Path(relative).is_file():
                   raise ValueError(f'Missing image: {relative}')
@@ -80,7 +79,8 @@ jobs:
               writer = csv.DictWriter(stream, fieldnames=fields, lineterminator='\n')
               writer.writeheader()
               writer.writerows(sorted(records.values(), key=lambda row: row['name'].casefold()))
-          print(f'{len(records)} portraits in the manifest')
+          eligible_ids = {row[2] for row in eligible}
+          print(f'{len(records)} portraits in the manifest; {len(eligible_ids)} eligible people')
           PY
       - name: Commit imported portraits
         shell: bash

@@ -60,6 +60,35 @@ jobs:
               ('Brandon Johnson', 'brandon-johnson.jpg', 'BrandonJohnsonRallyPhotoLeft.jpg', 'CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/', ''),
               ('Eric Adams', 'eric-adams.jpg', 'Borough President Adams .jpg', 'CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/', ''),
           ]
+          for name, filename, title, license_name, credit in extras:
+              existing_ids = {'al-gore.jpg': 'G000321', 'dick-cheney.jpg': 'C000344', 'mike-pence.jpg': 'P000587'}
+              if ('portraits/' + existing_ids.get(filename, '') + '.jpg' in records
+                      or any(row['name'].casefold() == name.casefold() for row in records.values())):
+                  continue
+              relative = (destination / filename).as_posix()
+              normalized_title = title.replace(' ', '_')
+              encoded = urllib.parse.quote(normalized_title, safe='')
+              digest = hashlib.md5(normalized_title.encode('utf-8'), usedforsecurity=False).hexdigest()
+              source = 'https://commons.wikimedia.org/wiki/File:' + encoded
+              direct = f'https://upload.wikimedia.org/wikipedia/commons/{digest[0]}/{digest[:2]}/{encoded}'
+              try:
+                  if not credit:
+                      info = get_json('https://commons.wikimedia.org/w/api.php', action='query', titles='File:' + title,
+                                      prop='imageinfo', iiprop='extmetadata', format='json', formatversion=2)
+                      credit = plain_text(info['query']['pages'][0]['imageinfo'][0]['extmetadata']['Artist']['value'])
+                      if not credit:
+                          continue
+                  request = urllib.request.Request(direct, headers={'User-Agent': 'PortraitArchive/1.0 (https://github.com/medence32-beep/amerikai-kepek)'})
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      photo = response.read(5000001)
+                  signature = bytes.fromhex('89504e470d0a1a0a' if filename.endswith('.png') else 'ffd8ff')
+                  if not photo.startswith(signature) or len(photo) > 5000000:
+                      raise ValueError('Unexpected image')
+              except (OSError, ValueError, KeyError, IndexError) as error:
+                  print(f'Skipped {name}: {error}')
+                  continue
+              (destination / filename).write_bytes(photo)
+              records[relative] = {'name': name, 'file': relative, 'source': source, 'license': license_name, 'credit': credit}
           for relative in records:
               if not Path(relative).is_file():
                   raise ValueError(f'Missing image: {relative}')

@@ -18,10 +18,12 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 https://codeload.github.com/unitedstates/images/zip/refs/heads/gh-pages -o "$RUNNER_TEMP/portraits.zip"
           python3 - <<'PY'
           import csv
+          import hashlib
           import json
           import os
           import re
           import urllib.request
+          import urllib.parse
           from pathlib import Path
           from zipfile import ZipFile
 
@@ -55,23 +57,59 @@ jobs:
           with ZipFile(Path(os.environ['RUNNER_TEMP']) / 'portraits.zip') as archive:
               images = {Path(path).name: path for path in archive.namelist()
                         if '/congress/450x550/' in path and path.endswith('.jpg')}
+              originals = {Path(path).name: path for path in archive.namelist()
+                           if '/congress/original/' in path and path.endswith('.jpg')}
               for _, _, identifier, name in sorted(eligible):
                   filename = identifier + '.jpg'
                   relative = (destination / filename).as_posix()
-                  if relative in records or filename not in images:
+                  archive_path = images.get(filename) or originals.get(filename)
+                  if relative in records or not archive_path:
                       continue
-                  photo = archive.read(images[filename])
+                  photo = archive.read(archive_path)
                   if not photo.startswith(bytes.fromhex('ffd8ff')):
                       continue
                   (destination / filename).write_bytes(photo)
                   records[relative] = {
                       'name': name, 'file': relative,
-                      'source': 'https://github.com/unitedstates/images/blob/gh-pages/congress/450x550/' + filename,
+                      'source': 'https://github.com/unitedstates/images/blob/gh-pages/congress/' + ('450x550/' if filename in images else 'original/') + filename,
                       'license': 'Public domain', 'credit': 'unitedstates/images',
                   }
 
           records['portraits/M001226.jpg']['name'] = 'Rob Menendez'
           records['portraits/M000639.jpg']['name'] = 'Bob Menendez'
+          extras = [
+              ('Donald Trump', 'donald-trump.jpg', 'Official Presidential Portrait of President Donald J. Trump (2025).jpg', 'Public domain', 'White House'),
+              ('George W. Bush', 'george-w-bush.jpg', 'GeorgeWBush (1).jpg', 'Public domain', 'White House'),
+              ('Bill Clinton', 'bill-clinton.jpg', 'Bill Clinton official.jpg', 'Public domain', 'USAID Historical Archive'),
+              ('Al Gore', 'al-gore.jpg', 'Vice President Al Gore.jpg', 'Public domain', 'White House'),
+              ('Dick Cheney', 'dick-cheney.jpg', 'Dick Cheney.jpg', 'Public domain', 'White House'),
+              ('Mike Pence', 'mike-pence.jpg', 'Mike Pence, official portrait, 112th Congress.jpg', 'Public domain', 'U.S. Congress'),
+              ('Tucker Carlson', 'tucker-carlson.jpg', 'Tucker Carlson by Gage Skidmore.jpg', 'CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/', 'Gage Skidmore'),
+              ('xQc', 'xqc.png', 'Felix Lengyel.png', 'CC BY 3.0 https://creativecommons.org/licenses/by/3.0/', 'Dallas Fuel; cropped on Wikimedia Commons'),
+          ]
+          for name, filename, title, license_name, credit in extras:
+              existing_ids = {'al-gore.jpg': 'G000321', 'dick-cheney.jpg': 'C000344', 'mike-pence.jpg': 'P000587'}
+              if ('portraits/' + existing_ids.get(filename, '') + '.jpg' in records
+                      or any(row['name'].casefold() == name.casefold() for row in records.values())):
+                  continue
+              relative = (destination / filename).as_posix()
+              normalized_title = title.replace(' ', '_')
+              encoded = urllib.parse.quote(normalized_title, safe='')
+              digest = hashlib.md5(normalized_title.encode('utf-8'), usedforsecurity=False).hexdigest()
+              source = 'https://commons.wikimedia.org/wiki/File:' + encoded
+              direct = f'https://upload.wikimedia.org/wikipedia/commons/{digest[0]}/{digest[:2]}/{encoded}'
+              try:
+                  request = urllib.request.Request(direct, headers={'User-Agent': 'PortraitArchive/1.0 (https://github.com/medence32-beep/amerikai-kepek)'})
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      photo = response.read(5000001)
+                  signature = bytes.fromhex('89504e470d0a1a0a' if filename.endswith('.png') else 'ffd8ff')
+                  if not photo.startswith(signature) or len(photo) > 5000000:
+                      raise ValueError('Unexpected image')
+              except (OSError, ValueError) as error:
+                  print(f'Skipped {name}: {error}')
+                  continue
+              (destination / filename).write_bytes(photo)
+              records[relative] = {'name': name, 'file': relative, 'source': source, 'license': license_name, 'credit': credit}
           for relative in records:
               if not Path(relative).is_file():
                   raise ValueError(f'Missing image: {relative}')

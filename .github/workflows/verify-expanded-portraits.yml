@@ -153,7 +153,7 @@ jobs:
           added = 0
           used_paths = {row['file'] for row in portraits}
           if verified:
-              for item_to_download in verified[:12]:
+              for item_to_download in verified[:30]:
                   time.sleep(1.5)
                   result = download(item_to_download)
                   if result == 'rate-limited':

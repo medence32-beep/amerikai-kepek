@@ -1,10 +1,10 @@
 name,party,role,portrait,role_source
 Joseph Andrew,Democratic Party,national chair,,https://ballotpedia.org/DNC
-Terry McAuliffe,Democratic Party,national chair,,https://ballotpedia.org/DNC
-Howard Dean,Democratic Party,national chair,,https://ballotpedia.org/DNC
+Terry McAuliffe,Democratic Party,national chair,portraits/terry-mcauliffe.jpg,https://ballotpedia.org/DNC
+Howard Dean,Democratic Party,national chair,portraits/howard-dean.jpg,https://ballotpedia.org/DNC
 Tim Kaine,Democratic Party,national chair,portraits/K000384.jpg,https://ballotpedia.org/DNC
 Debbie Wasserman Schultz,Democratic Party,national chair,portraits/W000797.jpg,https://ballotpedia.org/DNC
-Tom Perez,Democratic Party,national chair,,https://ballotpedia.org/DNC
+Tom Perez,Democratic Party,national chair,portraits/tom-perez.jpg,https://ballotpedia.org/DNC
 Jaime Harrison,Democratic Party,national chair,,https://ballotpedia.org/DNC
 Ken Martin,Democratic Party,national chair,,https://ballotpedia.org/DNC
 Donna Brazile,Democratic Party,acting national chair,,https://en.wikipedia.org/wiki/List_of_chairs_of_the_Democratic_National_Committee
@@ -14,7 +14,7 @@ Marc Racicot,Republican Party,national chair,,https://ballotpedia.org/Republican
 Ed Gillespie,Republican Party,national chair,,https://ballotpedia.org/Republicans
 Ken Mehlman,Republican Party,national chair,,https://ballotpedia.org/Republicans
 Mike Duncan,Republican Party,national chair,,https://ballotpedia.org/Republicans
-Michael Steele,Republican Party,national chair,,https://ballotpedia.org/Republicans
+Michael Steele,Republican Party,national chair,portraits/michael-steele.jpg,https://ballotpedia.org/Republicans
 Reince Priebus,Republican Party,national chair,,https://ballotpedia.org/Republicans
 Ronna McDaniel,Republican Party,national chair,,https://ballotpedia.org/Republicans
 Michael Whatley,Republican Party,national chair,,https://ballotpedia.org/Republicans

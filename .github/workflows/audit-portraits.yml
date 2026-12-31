@@ -1,0 +1,78 @@
+name: Audit all portrait files
+on:
+  push:
+    branches: [bulk-portraits]
+    paths: ['.github/workflows/audit-portraits.yml']
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check dimensions, source data and duplicates
+        run: |
+          set -euo pipefail
+          python3 -m pip install 'Pillow==12.2.0'
+          curl --fail --silent --show-error --location --retry 2 https://codeload.github.com/unitedstates/images/zip/refs/heads/gh-pages -o "$RUNNER_TEMP/portraits.zip"
+          python3 - <<'PY'
+          import csv
+          import hashlib
+          import io
+          import os
+          import re
+          from collections import Counter
+          from pathlib import Path
+          from zipfile import ZipFile
+          from PIL import Image, ExifTags
+
+          def inspect(file):
+              with Image.open(file) as photo:
+                  width, height = photo.size
+                  exif = photo.getexif()
+                  date = exif.get_ifd(ExifTags.IFD.Exif).get(36867, '')
+                  photo.verify()
+                  return width, height, str(date)
+
+          with Path('portraits.csv').open(newline='', encoding='utf-8') as file:
+              rows = list(csv.DictReader(file))
+          audited = []
+          with ZipFile(Path(os.environ['RUNNER_TEMP']) / 'portraits.zip') as archive:
+              originals = {Path(path).name: path for path in archive.namelist()
+                           if '/congress/original/' in path and path.endswith('.jpg')}
+              for row in rows:
+                  path = Path(row['file'])
+                  width, height, date = inspect(path)
+                  digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                  alternative = originals.get(path.name) if re.fullmatch(r'[A-Z][0-9]{6}\.jpg', path.name) else None
+                  candidate = ('', '', '')
+                  if alternative:
+                      candidate = inspect(io.BytesIO(archive.read(alternative)))
+                  ow, oh, od = candidate
+                  larger = bool(ow and ow >= width and oh >= height and (ow > width or oh > height))
+                  newer = bool(date and od and od > date)
+                  audited.append({
+                      'name': row['name'], 'file': row['file'],
+                      'width': width, 'height': height, 'capture_date_exif': date,
+                      'sha256': digest, 'source': row['source'], 'license': row['license'],
+                      'original_width': ow, 'original_height': oh, 'original_capture_date_exif': od,
+                      'higher_resolution_source': ('https://github.com/unitedstates/images/blob/gh-pages/congress/original/' + path.name) if larger else '',
+                      'source_capture_is_newer': 'yes' if newer else ('no' if date and od else 'unknown'),
+                      'visual_review': 'pending',
+                  })
+          hashes = Counter(item['sha256'] for item in audited)
+          for item in audited:
+              item['identical_file_count'] = hashes[item['sha256']]
+          with Path('portrait-audit.csv').open('w', newline='', encoding='utf-8') as file:
+              writer = csv.DictWriter(file, fieldnames=audited[0])
+              writer.writeheader()
+              writer.writerows(audited)
+          print(f'Audited {len(audited)} files; {sum(bool(x["higher_resolution_source"]) for x in audited)} higher-resolution candidates; {sum(x["source_capture_is_newer"] == "yes" for x in audited)} dated as newer')
+          PY
+      - name: Save audit
+        run: |
+          set -euo pipefail
+          git add portrait-audit.csv
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Record quality audit for every portrait'
+          git push origin HEAD:bulk-portraits

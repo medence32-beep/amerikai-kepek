@@ -1,0 +1,115 @@
+name: Import game portraits
+on:
+  push:
+    branches: [bulk-portraits]
+    paths:
+      - '.github/workflows/import-game-portraits.yml'
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import public-domain portraits
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import csv
+          import hashlib
+          import html
+          import time
+          import json
+          import os
+          import re
+          import urllib.request
+          import urllib.parse
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          manifest = Path('portraits.csv')
+          with manifest.open(newline='', encoding='utf-8') as stream:
+              reader = csv.DictReader(stream)
+              fields = reader.fieldnames
+              records = {row['file']: row for row in reader}
+          def request_url(url, max_bytes=8_000_000):
+              for attempt in range(3):
+                  try:
+                      request = urllib.request.Request(url, headers={'User-Agent': 'PortraitArchive/1.1 (https://github.com/medence32-beep/amerikai-kepek)'})
+                      with urllib.request.urlopen(request, timeout=20) as response:
+                          return response.read(max_bytes + 1)
+                  except OSError:
+                      if attempt == 2:
+                          raise
+                      time.sleep(2 ** attempt)
+
+          def get_json(endpoint, **params):
+              return json.loads(request_url(endpoint + '?' + urllib.parse.urlencode(params)))
+
+          def plain_text(value):
+              return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', value)).split())
+
+          destination = Path('portraits')
+          extras = [
+              ('Gavin Newsom', 'gavin-newsom.jpg', 'Gavin Newsom Portrait.jpg', 'Public domain', 'State of California'),
+              ('Andy Beshear', 'andy-beshear.png', 'Andy Beshear.png', 'CC BY 3.0 https://creativecommons.org/licenses/by/3.0/', 'EKB-TV'),
+              ('James Talarico', 'james-talarico.jpg', 'James Talarico Press Conference 3x4 (cropped).jpg', 'CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/', 'Antonioaesparza; cropped on Wikimedia Commons'),
+              ('Jill Stein', 'jill-stein.jpg', 'Jill Stein portrait.jpg', 'CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/', 'Green Party USA'),
+              ('Pete Buttigieg', 'pete-buttigieg.jpg', 'Pete Buttigieg, Secretary of Transportation (cropped).jpg', 'Public domain', 'U.S. Department of Transportation; cropped on Wikimedia Commons'),
+          ]
+          for name, filename, title, license_name, credit in extras:
+              existing_ids = {'al-gore.jpg': 'G000321', 'dick-cheney.jpg': 'C000344', 'mike-pence.jpg': 'P000587'}
+              if ('portraits/' + existing_ids.get(filename, '') + '.jpg' in records
+                      or any(row['name'].casefold() == name.casefold() for row in records.values())):
+                  continue
+              relative = (destination / filename).as_posix()
+              normalized_title = title.replace(' ', '_')
+              encoded = urllib.parse.quote(normalized_title, safe='')
+              digest = hashlib.md5(normalized_title.encode('utf-8'), usedforsecurity=False).hexdigest()
+              source = 'https://commons.wikimedia.org/wiki/File:' + encoded
+              direct = f'https://upload.wikimedia.org/wikipedia/commons/{digest[0]}/{digest[:2]}/{encoded}'
+              try:
+                  if not credit:
+                      info = get_json('https://commons.wikimedia.org/w/api.php', action='query', titles='File:' + title,
+                                      prop='imageinfo', iiprop='extmetadata', format='json', formatversion=2)
+                      credit = plain_text(info['query']['pages'][0]['imageinfo'][0]['extmetadata']['Artist']['value'])
+                      if not credit:
+                          continue
+                  request = urllib.request.Request(direct, headers={'User-Agent': 'PortraitArchive/1.0 (https://github.com/medence32-beep/amerikai-kepek)'})
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      photo = response.read(5000001)
+                  signature = bytes.fromhex('89504e470d0a1a0a' if filename.endswith('.png') else 'ffd8ff')
+                  if not photo.startswith(signature) or len(photo) > 5000000:
+                      raise ValueError('Unexpected image')
+              except (OSError, ValueError, KeyError, IndexError) as error:
+                  print(f'Skipped {name}: {error}')
+                  continue
+              (destination / filename).write_bytes(photo)
+              records[relative] = {'name': name, 'file': relative, 'source': source, 'license': license_name, 'credit': credit}
+          for relative in records:
+              if not Path(relative).is_file():
+                  raise ValueError(f'Missing image: {relative}')
+          with manifest.open('w', newline='', encoding='utf-8') as stream:
+              writer = csv.DictWriter(stream, fieldnames=fields, lineterminator='\n')
+              writer.writeheader()
+              writer.writerows(sorted(records.values(), key=lambda row: row['name'].casefold()))
+          game_names = json.loads("[\"Pete Buttigieg\",\"Gavin Newsom\",\"Josh Shapiro\",\"Andy Beshear\",\"JB Pritzker\",\"Gretchen Whitmer\",\"Wes Moore\",\"Brian Kemp\",\"Sarah Huckabee Sanders\",\"Everett Wess\",\"Hallie Shoffner\",\"Mark Baisley\",\"Michael Katz\",\"Angie Nixon\",\"Todd Achilles\",\"Juliana Stratton\",\"Don Tracy\",\"Josh Turek\",\"Adam Hamilton\",\"Charles Booker\",\"Jamie Davis\",\"Troy Jackson\",\"John Deaton\",\"Abdul El-Sayed\",\"Peggy Flanagan\",\"Michele Tafoya\",\"Scott Colom\",\"Alani Bankhead\",\"Kurt Alme\",\"Dan Osborn\",\"Justin Murphy\",\"Larry Marker\",\"Roy Cooper\",\"Michael Whatley\",\"N'Kiyla Thomas\",\"David Brock Smith\",\"Raymond McKay\",\"Annie Andrews\",\"Darline Graham\",\"Brian Bengs\",\"Marquita Bradshaw\",\"James Talarico\",\"Ken Paxton\",\"Bert Mizusawa\",\"Rachel Fetty Anderson\",\"James W. Byrd\",\"Jonathan Kreiss-Tomkins\",\"Bernadette Wilson\",\"Katie Hobbs\",\"Fredrick Love\",\"Steve Hilton\",\"Phil Weiser\",\"Victor Marx\",\"Ned Lamont\",\"Ryan Fazio\",\"Keisha Lance Bottoms\",\"Rick Jackson\",\"Josh Green\",\"Gary Cordery\",\"Terri Pickens\",\"Brad Little\",\"Darren Bailey\",\"Rob Sand\",\"Zach Lahn\",\"Cindy Holscher\",\"Ty Masterson\",\"Hannah Pingree\",\"Robert B. Charles\",\"Dan Cox\",\"Maura Healey\",\"Mike Minogue\",\"Jocelyn Benson\",\"Lisa Demuth\",\"Lynne Walz\",\"Jim Pillen\",\"Aaron Ford\",\"Joe Lombardo\",\"Cinde Warmington\",\"Gregg Hull\",\"Bruce Blakeman\",\"Amy Acton\",\"Vivek Ramaswamy\",\"Cyndi Munson\",\"Mike Mazzei\",\"Tina Kotek\",\"Christine Drazan\",\"Stacy Garrity\",\"Helena Foulkes\",\"Aaron Guckian\",\"Jermaine Johnson\",\"Alan Wilson\",\"Dan Ahlers\",\"Larry Rhoden\",\"Jerri Green\",\"Gina Hinojosa\",\"Greg Abbott\",\"Amanda Janoo\",\"Phil Scott\",\"David Crowley\",\"Kenneth Casner\",\"Eric Barlow\",\"Matt Meyer\",\"Tate Reeves\",\"Mike Kehoe\",\"Josh Stein\",\"Spencer Cox\",\"Bob Ferguson\",\"Patrick Morrisey\",\"Kay Ivey\",\"Mike Dunleavy\",\"Kim Reynolds\",\"Laura Kelly\",\"Janet Mills\",\"Mike DeWine\",\"Kevin Stitt\",\"Dan McKee\",\"Henry McMaster\",\"Bill Lee\",\"Tony Evers\",\"Mark Gordon\",\"Derek Dooley\",\"Mallory McMorrow\",\"Graham Platner\",\"Daniel Cameron\",\"Nate Morris\",\"Zach Wahls\",\"Burt Jones\",\"Brad Raffensperger\",\"Chris Carr\",\"Michael Thurmond\",\"Jason Esteves\",\"Tom Steyer\",\"Chad Bianco\",\"Pamela Evette\",\"Mandela Barnes\",\"Francesca Hong\",\"Sara Rodriguez\",\"Mike Cox\",\"Aric Nesbitt\",\"Karrin Taylor Robson\",\"Jay Collins\",\"Paul Renner\",\"Scott Jensen\",\"Kendall Qualls\",\"Nithya Raman\",\"Spencer Pratt\",\"Brandon Johnson\",\"John Whitmire\",\"Kate Gallego\",\"Cherelle Parker\",\"Gina Ortiz Jones\",\"Todd Gloria\",\"Eric Johnson\",\"Mattie Parker\",\"Donna Deegan\",\"Kirk Watson\",\"Matt Mahan\",\"Rob Harrington\",\"Andrew Ginther\",\"Joe Hogsett\",\"Daniel Lurie\",\"Craig Greenberg\",\"Shameka Parrish-Wright\",\"Katie Wilson\",\"Mike Johnston\",\"Freddie O'Connell\",\"David Holt\",\"Muriel Bowser\",\"Janeese Lewis George\",\"Rhonda Hamilton\",\"Renard Johnson\",\"Mary Sheffield\",\"Keith Wilson\",\"Paul Young\",\"Brandon Scott\",\"Cavalier Johnson\",\"Tim Keller\",\"Jerry Dyer\",\"Regina Romero\",\"Kevin McCarty\",\"Andre Dickens\",\"Quinton Lucas\",\"Mark Freeman\",\"Janet Cowell\",\"Yemi Mobolade\",\"Eileen Higgins\",\"John Ewing\",\"Bobby Dyer\",\"Karen Goh\",\"Monroe Nichols\",\"Jane Castor\",\"Rick Blangiardi\",\"Suzanne LaFrance\",\"Lauren McLean\",\"Sharon Tucker\",\"Leirion Gaylor Baird\",\"Satya Rhodes-Conway\",\"Buddy Dyer\",\"Lisa Brown\",\"Lily Wu\",\"Linda Gorton\",\"Michelle Romero\",\"Hillary Schieve\",\"Kate Marshall\",\"Ken Welch\",\"Paulette Guajardo\",\"Victor Treviño\",\"Ashleigh Aitken\",\"Mark McBrayer\",\"Ras Baraka\",\"Erin Mendenhall\",\"Connie Boesen\",\"Arunan Arulampalam\",\"Jay Ruais\",\"Mark Dion\",\"Emma Mulvaney-Stanak\",\"Frank Scott Jr.\",\"Brett Smiley\",\"David Morales\",\"Dave Talan\",\"Amy Goodwin\",\"Brian Hunt\",\"Josh Boschee\",\"Christine Erickson\",\"Patrick Collins\",\"Mike Nelson\",\"Jennifer Owen\",\"Emily Dean\",\"Justin Bibb\",\"Aftab Pureval\",\"Corey O'Connor\",\"Sean Ryan\",\"Cara Spencer\",\"Helena Moreno\",\"Randall Woodfin\",\"John Horhn\",\"Daniel Rickenmann\",\"Danny Avula\",\"Jill Stein\",\"Butch Ware\",\"Howie Hawkins\",\"Ajamu Baraka\",\"Cynthia McKinney\",\"Chase Oliver\",\"Mike ter Maat\",\"Jo Jorgensen\",\"Spike Cohen\",\"Gary Johnson\",\"Randall Terry\",\"Stephen Broden\",\"Don Blankenship\",\"Andrew Yang\",\"Christine Todd Whitman\",\"Maurice Mitchell\",\"Peter Sonski\",\"Lauren Onak\",\"Brian Carroll\",\"Joe Sims\",\"Rossana Cambron\",\"Claudia De la Cruz\",\"Karina Garcia\",\"Gloria La Riva\",\"Bill Stodden\",\"Stephanie Cholensky\",\"Rachele Fruit\",\"Joseph Kishore\",\"Michael Wood\",\"Blake Huber\",\"Gerard Kassar\",\"David Zuckerman\",\"Clyde Jones Jr.\",\"Rhett Marques\",\"Lee McInnis\",\"Amanda Pusczek\",\"Andrew Sneed\",\"Maurice Mercer\",\"Ammie Akin\",\"Eric Hafner\",\"Amish Shah\",\"Jay Feely\",\"Jonathan Nez\",\"Zuhdi Jasser\",\"Elizabeth Lee\",\"Mark Lamb\",\"JoAnna Mendoza\",\"Adelita Grijalva\",\"Daniel Butierez\",\"Bernadette Greene-Placentia\",\"Dani Sterbinsky\",\"Terri Green\",\"Chris Jones\",\"Robb Ryerse\",\"James Russell\",\"Mike McGuire\",\"James Gallagher\",\"Robin Littau\",\"Robb Tucker\",\"Eric Jones\",\"Michael Masuda\",\"Richard Pan\",\"Rudy Recile\",\"John McBride\",\"Jeff Frese\",\"Scott Wiener\",\"Kevin Lincoln\",\"Charles Hoelter\",\"Peter Soulé\",\"Ritesh Tandon\",\"Shane Lewis\",\"Peter Coe Verbica\",\"Sandra Van Scotter\",\"Kyle Kirkland\",\"Randy Villegas\",\"Tessa Lynn Hodge\",\"Bob Smith\",\"Joe Males\",\"Jacqui Irwin\",\"Sam Gallucci\",\"Jason Gibbs\",\"Scott Meyers\",\"Eric Ching\",\"Larry Thompson\",\"Stephanie Vargas\",\"Angela Gonzales-Torres\",\"Mike Cargile\",\"Houston Brignano\",\"Pedro Casas\",\"Steve Manos\",\"Mitch Clemmons\",\"Brian Burley\",\"Cristian Morales\",\"Genevieve Angel\",\"Chuong Vo\",\"Lou Correa\",\"David Pan\",\"Jenny Le Roux\",\"Marni von Wilpert\",\"Jim Desmond\",\"Armen Kurdian\",\"Ricardo Cabrera\",\"Jeff Belle\",\"Melat Kiros\",\"Christy Peterson\",\"Kelley Dennison\",\"Dwayne Romero\",\"Eileen Laubacher\",\"Jessica Killin\",\"Jason Clark\",\"Tim Bennett\",\"Manny Rutinel\",\"Luke Bronin\",\"Amy Chai\",\"George Austin\",\"Chris Lancia\",\"Michael Goldstein\",\"Chris Shea\",\"Joseph Arminio\",\"Robert White\",\"Denise Rosado\",\"Gay Valimont\",\"Amanda Green\",\"Austin Rogers\",\"Seth Harp\",\"LaShonda Holloway\",\"Rachel Grage\",\"Eric Yonce\",\"Bale Dalton\",\"Ryan Elijah\",\"Jennifer Jenkins\",\"Dan Green\",\"James Pericola\",\"Joe Strada\",\"Kimberly Overman\",\"Leela Gray\",\"Mike Beltran\",\"Robert People\",\"Kelly Kirschner\",\"Sydney Gruters\",\"Matthew Montavon\",\"Greg Steube\",\"Curtis Gibson\",\"Victor Arias\",\"Jim Schwartzel\",\"Brent Andersen\",\"James Martin\",\"Pia Dandiya\",\"Casey Askar\",\"Deborah Adeimy\",\"Oliver Gilbert\",\"Te Mayonna Brown\",\"Scott Singer\",\"Nicole Locklin\",\"Eliott Rodriguez\",\"Phil Ehr\",\"Amanda Hollowell\",\"Jim Kingston\",\"Matt Day\",\"Maura Keller\",\"James Duffie\",\"John Salvesen\",\"Kevin Martin\",\"Tony Kozycki\",\"Kelly Esti\",\"Caitlyn Gegen\",\"Pam Delancy\",\"Houston Gaines\",\"Chris Harden\",\"John Cowan\",\"Ceretta Smith\",\"Jasmine Clark\",\"Jonathan Chavez\",\"Shawn Harris\",\"Clay Fuller\",\"Adriel Lam\",\"Brenton Awa\",\"Kaylee Peterson\",\"Ellie Gilbreath\",\"Christian Maxwell\",\"Donna Miller\",\"Michael Noack\",\"Angel Oakley\",\"Patty García\",\"Lupe Castillo\",\"Tommy Hanson\",\"Niki Conforti\",\"La Shawn Ford\",\"Chad Koppie\",\"Jennifer Davis\",\"Daniel Biss\",\"John Elleson\",\"Carl Lambrecht\",\"Jeff Walter\",\"Julie Fortier\",\"Jeff Wilson\",\"James Marter\",\"Jennifer Todd\",\"Paul Nolley\",\"Dillan Vancil\",\"Barb Regnitz\",\"Jamee Decio\",\"Kelly Thompson\",\"Drew Cox\",\"J. D. Ford\",\"Cinde Wirth\",\"Patrick McAuley\",\"Mary Allen\",\"Brad Meyer\",\"Christina Bohannan\",\"Lindsay James\",\"Joe Mitchell\",\"Sarah Trone Garriott\",\"David Dawson\",\"Chris McGowan\",\"Lauren Reinhold\",\"Don Coover\",\"Eric Jenkins\",\"Katy Tyndell\",\"Drew Williams\",\"Megan Wingfield\",\"Maria Rodriquez\",\"Melissa Strange\",\"Ed Gallrein\",\"Ned Pillersdorf\",\"Zach Dembo\",\"Ralph Alvarado\",\"Lauren Jewett\",\"Peter Williams\",\"John Day\",\"Conrad Cable\",\"Patricia Moore\",\"Gabe Firment\",\"Chauna Banks\",\"Blake Miguez\",\"Ronald Russell\",\"Matthew Dunlap\",\"Paul LePage\",\"Dan Schwartz\",\"Dave Wallace\",\"Berney Flowers\",\"George McDermott\",\"Adrian Boafo\",\"Chris Chaffee\",\"Robin Ficker\",\"Scott Collier\",\"Cheryl Riley\",\"Gary Grossi\",\"Thomas Stalcup\",\"Dan Koh\",\"Micah Jones\",\"Robert Burke\",\"Bill Keating\",\"Tyler MacAllister\",\"Callie Barr\",\"Ben Ambrose\",\"Terri DeBoer\",\"Sean McCann\",\"Christian Vukasovich\",\"Heather Smiley\",\"William Lawrence\",\"Thomas Smith\",\"Ray Pooley\",\"Christina Hines\",\"Mike Bouchard Jr.\",\"Jeremy Moss\",\"Ethan Baker\",\"James Hooper\",\"Donavan McKinney\",\"T. P. Nykoriak\",\"Jake Johnson\",\"Matt Little\",\"Eric Pratt\",\"Tyler Bass\",\"Paul Wikstrom\",\"John Nagel\",\"Doug Chapin\",\"Erik Osberg\",\"Trina Swanson\",\"Cliff Johnson\",\"Ron Eller\",\"Michael Chiaradio\",\"Jeffrey Hulum III\",\"Paul Berry\",\"Fred Wellman\",\"Bethany Mann\",\"Bob Onder\",\"Jordan Herrera\",\"Rick Brattin\",\"Josh Smead\",\"Chris Stigall\",\"Missi Hesketh\",\"Chris Reichard\",\"Sam Forstag\",\"Aaron Flint\",\"Brian Miller\",\"Chris Backemeyer\",\"Denise Powell\",\"Brinker Harding\",\"Becky Stille\",\"Carrie Buck\",\"Teresa Benitez-Thompson\",\"David Flippo\",\"Martin O'Donnell\",\"Cody Whipple\",\"Stefany Shaheen\",\"Anthony DiLorenzo\",\"Lily Tang Williams\",\"Damon Galdo\",\"Zack Mullock\",\"Michael McGuire\",\"Rachel Peace\",\"Sean Kirrane\",\"Hillary Herzig\",\"Rebecca Bennett\",\"Rosie Pino\",\"Carmen Bucco\",\"Analilia Mejia\",\"Joe Hathaway\",\"Adam Hamawy\",\"Gregg Mele\",\"Didi Okpareke\",\"Greg Cunningham\",\"Martin Zamora\",\"Chris Gallant\",\"Patrick Halpin\",\"Mike LiPetri\",\"Jeanine Driscoll\",\"George Marsh\",\"Joseph Chou\",\"Claire Valdez\",\"Melvin Rivera\",\"Lewis Mizrahi\",\"Joel Azumah\",\"Brad Lander\",\"Jennifer Moore\",\"Mike DeCillis\",\"Micah Lasher\",\"Caroline Shinkle\",\"Darializa Avila Chevalier\",\"Jomo Williams\",\"Diamant Hysenaj\",\"Stylo Sapaskis\",\"Joseph Cinquemani\",\"Cait Conley\",\"Jackie Auringer\",\"Peter Oberacker\",\"Ralph Ambrosio\",\"Blake Gendebien\",\"Anthony Constantino\",\"Kailee Buller\",\"Aaron Gies\",\"Alissa Ellman\",\"Virginia McIntyre\",\"Dennis Hannon\",\"Laurie Buckhout\",\"Eugene Douglass\",\"Raymond Smith Jr.\",\"Max Ganorkar\",\"Chuck Hubbard\",\"Cyril Jefferson\",\"Kimberly Hardy\",\"Colby Watson\",\"Richard Ojeda\",\"Ashley Bell\",\"Jamie Ager\",\"Jennifer Balkcom\",\"Jack Codiga\",\"Paul Barringer\",\"LaKesha Womack\",\"Trygve Hammer\",\"Eric Conroy\",\"Jennifer Mazzuckelli\",\"Cleophus Dulaney\",\"Joshua Kolasinski\",\"Brian Shaver\",\"Bob Latta\",\"Elizabeth Kirtley\",\"Brian Poindexter\",\"Vanessa Enoch\",\"Derek Merrin\",\"Kristina Knickerbocker\",\"Mike Kirchner\",\"Jerrad Christian\",\"Carey Coleman\",\"Maria Jukic\",\"Don Leonard\",\"John Croisant\",\"Mark Tedford\",\"Brandon Wade\",\"Suzie Byrd\",\"Mitchell Jacob\",\"Jena Nelson\",\"Barbara Kahl\",\"Chris Beck\",\"Loran Ayles\",\"Monique DeSpain\",\"Patti Adair\",\"David Russ\",\"Bob Harvie\",\"Jessica Arriaga\",\"Chris Rabb\",\"Aurora Stuski\",\"Nicholas Manganaro\",\"Marty Young\",\"Bob Brooks\",\"Paige Cognetti\",\"Rachel Wallace\",\"Janelle Stelson\",\"Nancy Mannion\",\"James Hayes\",\"Beth Farnham\",\"Alan Bradstock\",\"Ray Bilger\",\"Justin Wagner\",\"Tony Guy\",\"Kellie Keenan\",\"Vic Mellor\",\"Nancy Lacore\",\"Jenny Costa Honeycutt\",\"Zyon Khalifa\",\"Eunice Lehmacher\",\"Courtney McClain\",\"Mallory Dittmer\",\"Wes Climer\",\"John Peterson\",\"John Vincent\",\"Nikki Gronli\",\"Marty Jackley\",\"Kristi Burke\",\"Michaela Barnett\",\"Anna Golladay\",\"Victoria Broderick\",\"Chaz Molder\",\"Charlie Hatcher\",\"Mike Croley\",\"Johnny Garrett\",\"Darden Copeland\",\"Heidi Kuhn\",\"Justin Pearson\",\"Brent Taylor\",\"Yolanda Prince\",\"Shaun Finnie\",\"Steve Toth\",\"Evan Hunt\",\"Jason Pearce\",\"Chelsey Hockett\",\"Danny Minton\",\"Alexander Hale\",\"Laura Jones\",\"Jessica Steinmann\",\"Leticia Gutierrez\",\"Alex Mealer\",\"Caitlin Rourk\",\"Chris Gober\",\"Claire Reynolds\",\"Angela Rodriguez Prilliman\",\"Mark Nair\",\"Thurman Bartie\",\"Bobby Pulido\",\"Adam Bauman\",\"Casey Shepard\",\"Christian Menefee\",\"Ronald Whitfield\",\"Kyle Rable\",\"Tom Sell\",\"Edgardo Rafael Baez\",\"Kristin Hook\",\"Mark Teixeira\",\"Marquette Greene-Scott\",\"Trever Nehls\",\"Katy Padilla Stout\",\"Brandon Herrera\",\"Kevin Burge\",\"Dione Sims\",\"Steven Shook\",\"Tanya Lloyd\",\"Tano Tijerina\",\"Martha Fierro\",\"Frederick Haynes III\",\"Everett Jackson\",\"Justin Early\",\"Dan Barrios\",\"Jace Yarbrough\",\"Patrick Gillespie\",\"Eric Flores\",\"Johnny Garcia\",\"Carlos De La Cruz\",\"Rhonda Hart\",\"Lauren Peña\",\"Melissa McDonough\",\"Jon Bonck\",\"Riley Owen\",\"Peter Crosby\",\"Kent Udell\",\"Jonny Larsen\",\"Gerald Malloy\",\"Shannon Taylor\",\"Edwin Rivera\",\"Robert Murray\",\"Beth Macy\",\"Doug Ollivant\",\"Tony Sabio\",\"Joy Powers\",\"Dave Beckwith\",\"James Walkinshaw\",\"Arthur Purves\",\"Mary Silva\",\"Edwin Feller\",\"John Braun\",\"John Duresky\",\"Amanda McKinney\",\"Carmela Conroy\",\"Teresa Fox\",\"Nirav Sheth\",\"Spencer Meline\",\"Doug Basler\",\"Chris Chung\",\"Vince George\",\"Ace Parsi\",\"Mitchell Berman\",\"Rebecca Cooke\",\"Tim Rogers\",\"Andrew Beck\",\"Brad Smith\",\"Fred Clark\",\"Michael Alfonso\",\"Rick Crosson\",\"Lisa Kinney\",\"Chuck Gray\",\"Everton Blair Jr.\"]")
+          game_images = {name: 'portraits/' + filename for name, filename, *_ in extras if 'portraits/' + filename in records}
+          with Path('game-portrait-status.csv').open('w', newline='', encoding='utf-8') as file:
+              writer = csv.writer(file, lineterminator='\n')
+              writer.writerow(['name', 'portrait', 'status'])
+              writer.writerows((name, game_images.get(name, ''), 'available' if name in game_images else 'pending identity or image verification') for name in game_names)
+          print(f'{len(records)} portraits in the manifest')
+          PY
+      - name: Commit imported portraits
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add portraits portraits.csv game-portrait-status.csv
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Import game portraits'
+          git push origin HEAD:bulk-portraits

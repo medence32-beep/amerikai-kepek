@@ -47,6 +47,9 @@ jobs:
           import unicodedata
           from collections import Counter
 
+          def plain_text(value):
+              return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', value)).split())
+
           def read_csv(name):
               with Path(name).open(newline='', encoding='utf-8') as file:
                   reader = csv.DictReader(file)

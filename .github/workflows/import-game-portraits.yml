@@ -53,6 +53,9 @@ jobs:
 
           destination = Path('portraits')
           extras = [
+              ('Peggy Flanagan', 'peggy-flanagan.jpg', 'Peggy Flanagan.jpg', 'CC BY 2.0 https://creativecommons.org/licenses/by/2.0/', 'Office of Governor Mark Dayton & Lt. Governor Tina Smith'),
+              ('Katie Hobbs', 'katie-hobbs.jpg', 'Katie Hobbs by Gage Skidmore 2.jpg', 'CC BY-SA 3.0 https://creativecommons.org/licenses/by-sa/3.0/', 'Gage Skidmore'),
+              ('Ken Paxton', 'ken-paxton.jpg', 'Ken Paxton.jpg', 'CC BY-SA 2.0 https://creativecommons.org/licenses/by-sa/2.0/', ''),
               ('Gavin Newsom', 'gavin-newsom.jpg', 'Gavin Newsom Portrait.jpg', 'Public domain', 'State of California'),
               ('Andy Beshear', 'andy-beshear.png', 'Andy Beshear.png', 'CC BY 3.0 https://creativecommons.org/licenses/by/3.0/', 'EKB-TV'),
               ('James Talarico', 'james-talarico.jpg', 'James Talarico Press Conference 3x4 (cropped).jpg', 'CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/', 'Antonioaesparza; cropped on Wikimedia Commons'),

@@ -19,6 +19,8 @@ jobs:
           python3 - <<'PY'
           import csv
           import hashlib
+          import html
+          import time
           import json
           import os
           import re
@@ -77,6 +79,125 @@ jobs:
 
           records['portraits/M001226.jpg']['name'] = 'Rob Menendez'
           records['portraits/M000639.jpg']['name'] = 'Bob Menendez'
+          def request_url(url, max_bytes=8_000_000):
+              for attempt in range(3):
+                  try:
+                      request = urllib.request.Request(url, headers={'User-Agent': 'PortraitArchive/1.1 (https://github.com/medence32-beep/amerikai-kepek)'})
+                      with urllib.request.urlopen(request, timeout=20) as response:
+                          return response.read(max_bytes + 1)
+                  except OSError:
+                      if attempt == 2:
+                          raise
+                      time.sleep(2 ** attempt)
+
+          def get_json(endpoint, **params):
+              return json.loads(request_url(endpoint + '?' + urllib.parse.urlencode(params)))
+
+          def batches(values, size=35):
+              for offset in range(0, len(values), size):
+                  yield values[offset:offset + size]
+
+          def plain_text(value):
+              return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', value)).split())
+
+          wikidata = {}
+          eligible_names = {item[2]: item[3] for item in eligible}
+          for group in groups:
+              for member in group:
+                  ids = member.get('id', {})
+                  identifier, item = ids.get('bioguide'), ids.get('wikidata', '')
+                  if (identifier in eligible_names and re.fullmatch(r'Q[0-9]+', item)
+                          and not any(f'portraits/{identifier}.{extension}' in records for extension in ('jpg', 'png'))):
+                      wikidata[item] = identifier
+
+          candidates = {}
+          for batch in batches(list(wikidata)):
+              try:
+                  entities = get_json('https://www.wikidata.org/w/api.php',
+                                      action='wbgetentities', props='claims', ids='|'.join(batch), format='json')['entities']
+              except (OSError, ValueError, KeyError) as error:
+                  print(f'Wikidata batch unavailable: {error}')
+                  continue
+              for item, entity in entities.items():
+                  claims = entity.get('claims', {})
+                  ids = [row['mainsnak'].get('datavalue', {}).get('value') for row in claims.get('P1157', [])]
+                  identifier = wikidata[item]
+                  if ids and identifier not in ids:
+                      continue
+                  for statement in sorted(claims.get('P18', []), key=lambda row: row.get('rank') != 'preferred'):
+                      title = statement['mainsnak'].get('datavalue', {}).get('value')
+                      if (statement.get('rank') != 'deprecated' and isinstance(title, str)
+                              and title.lower().endswith(('.jpg', '.jpeg', '.png'))):
+                          candidates.setdefault('File:' + title.replace('_', ' '), set()).add(identifier)
+                          break
+
+          licenses = {
+              'Public domain': '',
+              'CC0': 'https://creativecommons.org/publicdomain/zero/1.0/',
+              'CC BY 2.0': 'https://creativecommons.org/licenses/by/2.0/',
+              'CC BY 3.0': 'https://creativecommons.org/licenses/by/3.0/',
+              'CC BY 4.0': 'https://creativecommons.org/licenses/by/4.0/',
+              'CC BY-SA 2.0': 'https://creativecommons.org/licenses/by-sa/2.0/',
+              'CC BY-SA 2.5': 'https://creativecommons.org/licenses/by-sa/2.5/',
+              'CC BY-SA 3.0': 'https://creativecommons.org/licenses/by-sa/3.0/',
+              'CC BY-SA 4.0': 'https://creativecommons.org/licenses/by-sa/4.0/',
+          }
+          commons_total = 0
+          known_sources = {urllib.parse.unquote(row['source']).replace('_', ' ') for row in records.values()}
+          for batch in batches(list(candidates)):
+              try:
+                  query = get_json('https://commons.wikimedia.org/w/api.php', action='query',
+                                   titles='|'.join(batch), prop='imageinfo|categories',
+                                   iiprop='url|size|mime|extmetadata', cllimit='max', format='json', formatversion=2)['query']
+              except (OSError, ValueError, KeyError) as error:
+                  print(f'Commons batch unavailable: {error}')
+                  continue
+              aliases = {entry['to']: entry['from'] for entry in query.get('normalized', [])}
+              for page in query.get('pages', []):
+                  original_title = aliases.get(page['title'], page['title'])
+                  identifiers = candidates.get(original_title, set())
+                  photos = page.get('imageinfo', [])
+                  if len(identifiers) != 1 or not photos:
+                      continue
+                  identifier = next(iter(identifiers))
+                  photo = photos[0]
+                  metadata = photo.get('extmetadata', {})
+                  def value(key):
+                      return metadata.get(key, {}).get('value', '')
+                  license_name = value('LicenseShortName')
+                  author = plain_text(value('Artist'))
+                  categories = '|'.join(category['title'].casefold() for category in page.get('categories', []))
+                  if (license_name not in licenses or value('Restrictions')
+                          or any(flag in categories for flag in ('deletion request', 'nominated for deletion', 'missing permission', 'disputed copyright'))
+                          or not author or author.lower() in {'unknown', 'unknown author', 'n/a'}
+                          or photo.get('width', 0) < 280 or photo.get('height', 0) < 350
+                          or photo.get('size', 0) > 8_000_000):
+                      continue
+                  extension = {'image/jpeg': 'jpg', 'image/png': 'png'}.get(photo.get('mime'))
+                  source = photo.get('descriptionurl', '')
+                  direct = photo.get('url', '')
+                  source_key = urllib.parse.unquote(source).replace('_', ' ')
+                  if (not extension or not source.startswith('https://commons.wikimedia.org/')
+                          or not direct.startswith('https://upload.wikimedia.org/') or source_key in known_sources):
+                      continue
+                  relative = (destination / f'{identifier}.{extension}').as_posix()
+                  if relative in records:
+                      continue
+                  try:
+                      data = request_url(direct)
+                  except OSError as error:
+                      print(f'Skipped {identifier}: {error}')
+                      continue
+                  signature = bytes.fromhex('89504e470d0a1a0a' if extension == 'png' else 'ffd8ff')
+                  if not data.startswith(signature) or len(data) > 8_000_000:
+                      continue
+                  (destination / f'{identifier}.{extension}').write_bytes(data)
+                  license_text = ' '.join(filter(None, (license_name, licenses[license_name])))
+                  records[relative] = {'name': eligible_names[identifier], 'file': relative, 'source': source, 'license': license_text, 'credit': author}
+                  known_sources.add(source_key)
+                  commons_total += 1
+                  time.sleep(0.25)
+          print(f'Added {commons_total} missing congressional portraits from Commons')
           extras = [
               ('Johnny McEntee', 'johnny-mcentee.jpg', 'Updated McEntee (cropped).jpg', 'CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/', 'Bacon11102'),
               ('Zohran Mamdani', 'zohran-mamdani.jpg', 'Zohran Mamdani 05.25.25 (c).jpg', 'CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/', 'Dmitryshein'),
